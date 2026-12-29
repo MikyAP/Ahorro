@@ -313,7 +313,7 @@
     </div>
     <div class="card">
       <h2>Gastos e ingresos fijos <button class="btn small" id="addRec">+ Añadir</button></h2>
-      <p class="muted" style="font-size:13px;margin:0 0 6px">Se apuntan solos cada mes (nómina, alquiler, luz, suscripciones…).</p>
+      <p class="muted" style="font-size:13px;margin:0 0 6px">Se apuntan solos cada mes (nómina, alquiler, luz, suscripciones, ahorro…).</p>
       <div id="recList"></div>
     </div>
   </section>
@@ -413,12 +413,13 @@
     <div class="seg" id="recType">
       <button type="button" data-type="gasto" class="on">Gasto</button>
       <button type="button" data-type="ingreso">Ingreso</button>
+      <button type="button" data-type="ahorro">🐷 Ahorro</button>
     </div>
     <label class="f">Concepto</label>
     <input type="text" id="recNote" placeholder="Ej.: Alquiler, Netflix, gimnasio…" required maxlength="60">
     <label class="f">Importe (€)</label>
     <input type="number" id="recAmount" inputmode="decimal" step="0.01" min="0" required>
-    <label class="f">Categoría</label>
+    <label class="f" id="recCatLabel">Categoría</label>
     <select id="recCat"></select>
     <label class="f" id="recDayLabel">Día del mes en que se cobra</label>
     <input type="number" id="recDay" min="1" max="31" value="1" required>
@@ -526,7 +527,8 @@
           const day = Math.min(r.day || 1, daysIn(m));
           const date = `${m}-${pad(day)}`;
           if (date <= todayStr() || m > thisMonth()) {
-            state.tx.push({ id: uid(), type: r.type || "gasto", amount: r.amount, cat: r.cat, date, note: r.note, recId: r.id });
+            if (r.type === "ahorro") state.tx.push({ id: uid(), type: "ahorro", dir: "apartar", goalId: r.goalId || "", amount: r.amount, date, note: r.note, recId: r.id });
+            else state.tx.push({ id: uid(), type: r.type || "gasto", amount: r.amount, cat: r.cat, date, note: r.note, recId: r.id });
             state.applied[key] = true;
             changed = true;
           }
@@ -805,16 +807,19 @@
       </div>`;
     }).join("") : `<div class="empty">Todavía no has puesto ningún presupuesto.</div>`;
 
-    const recs = [...state.recurring].sort((a, b) => ((a.type || "gasto") === "ingreso" ? 0 : 1) - ((b.type || "gasto") === "ingreso" ? 0 : 1) || a.day - b.day);
+    const order = { ingreso: 0, ahorro: 1, gasto: 2 };
+    const recs = [...state.recurring].sort((a, b) => order[a.type || "gasto"] - order[b.type || "gasto"] || a.day - b.day);
+    const fixSave = recs.filter(r => r.type === "ahorro").reduce((s, r) => s + r.amount, 0);
     const fixInc = recs.filter(r => r.type === "ingreso").reduce((s, r) => s + r.amount, 0);
     const fixExp = recs.filter(r => (r.type || "gasto") === "gasto").reduce((s, r) => s + r.amount, 0);
     $("#recList").innerHTML = recs.length ? recs.map(r => {
-      const c = catById(r.cat), inc = r.type === "ingreso";
+      const isSave = r.type === "ahorro", inc = r.type === "ingreso";
+      const c = isSave ? { emoji: "🐷", name: goalName(r.goalId) ? "Meta: " + goalName(r.goalId) : "Ahorro sin meta" } : catById(r.cat);
       const from = r.start && r.start > thisMonth() ? ` · desde ${monthName(r.start, { month: "short", year: "numeric" })}` : "";
       return `<div class="tx" data-rec="${r.id}"><div class="emoji">${c.emoji}</div>
         <div class="info"><div class="t">${esc(r.note)}</div><div class="s">Día ${r.day} · ${esc(c.name)}${from}</div></div>
-        <div class="amount ${inc ? "pos" : ""}">${inc ? "+" : "−"}${money(r.amount)}</div></div>`;
-    }).join("") + `<div class="muted" style="font-size:13px;padding-top:8px">Al mes: ingresos fijos <b>${money(fixInc)}</b> · gastos fijos <b>${money(fixExp)}</b>${fixInc ? ` · te quedan <b>${money(fixInc - fixExp)}</b> para el resto` : ""}</div>`
+        <div class="amount ${inc ? "pos" : isSave ? "sav" : ""}">${inc || isSave ? "+" : "−"}${money(r.amount)}</div></div>`;
+    }).join("") + `<div class="muted" style="font-size:13px;padding-top:8px">Al mes: ingresos fijos <b>${money(fixInc)}</b> · gastos fijos <b>${money(fixExp)}</b>${fixSave ? ` · ahorro fijo <b>${money(fixSave)}</b>` : ""}${fixInc ? ` · te quedan <b>${money(fixInc - fixExp - fixSave)}</b> para el resto` : ""}</div>`
       : `<div class="empty">Sin fijos todavía.</div>`;
   }
 
@@ -948,6 +953,17 @@
   function paintRecType(keepCat) {
     $$("#recType button").forEach(b => b.classList.toggle("on", b.dataset.type === recType));
     const inc = recType === "ingreso";
+    if (recType === "ahorro") {
+      const opts = [{ id: "", name: "🐷 Sin meta" }, ...state.goals.map(g => ({ id: g.id, name: "🏆 " + g.name }))];
+      $("#recCat").innerHTML = opts.map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join("");
+      $("#recCat").value = keepCat != null && opts.some(o => o.id === keepCat) ? keepCat : "";
+      $("#recCatLabel").textContent = "¿Para qué meta?";
+      $("#recNote").placeholder = "Ej.: Ahorro mensual, colchón…";
+      $("#recDayLabel").textContent = "Día del mes en que lo apartas";
+      $("#recTitle").textContent = "Ahorro fijo mensual";
+      return;
+    }
+    $("#recCatLabel").textContent = "Categoría";
     const cats = inc ? state.incCats : state.cats;
     const prev = $("#recCat").value;
     $("#recCat").innerHTML = cats.map(c => `<option value="${esc(c.id)}">${c.emoji} ${esc(c.name)}</option>`).join("");
@@ -963,7 +979,7 @@
     editingRec = r || null;
     recType = r ? (r.type || "gasto") : "gasto";
     $("#recCat").innerHTML = "";
-    paintRecType(r ? r.cat : null);
+    paintRecType(r ? (r.type === "ahorro" ? (r.goalId || "") : r.cat) : null);
     $("#recNote").value = r ? r.note : "";
     $("#recAmount").value = r ? r.amount : "";
     $("#recDay").value = r ? r.day : new Date().getDate();
@@ -979,15 +995,15 @@
       type: recType,
       note: $("#recNote").value.trim(),
       amount: Math.round(parseFloat($("#recAmount").value) * 100) / 100,
-      cat: $("#recCat").value,
+      ...(recType === "ahorro" ? { goalId: $("#recCat").value } : { cat: $("#recCat").value }),
       day: Math.min(31, Math.max(1, parseInt($("#recDay").value, 10) || 1)),
       start: $("#recStart").value || thisMonth()
     };
     if (!(data.amount > 0)) { toast("Pon un importe mayor que 0"); return; }
-    if (editingRec) Object.assign(editingRec, data);
+    if (editingRec) { delete editingRec.cat; delete editingRec.goalId; Object.assign(editingRec, data); }
     else state.recurring.push({ id: uid(), ...data });
     save(); applyRecurring(); $("#recDialog").close(); render();
-    toast(recType === "ingreso" ? "Ingreso fijo guardado" : "Gasto fijo guardado");
+    toast(recType === "ingreso" ? "Ingreso fijo guardado" : recType === "ahorro" ? "🐷 Ahorro fijo guardado" : "Gasto fijo guardado");
   };
   $("#recDelete").onclick = () => {
     if (!editingRec || !confirm("¿Dejar de apuntar este fijo? (Los movimientos ya creados se mantienen)")) return;
