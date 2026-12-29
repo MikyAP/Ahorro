@@ -6,7 +6,8 @@ App web para controlar mis gastos y ahorrar. Funciona en GitHub Pages, sin servi
 
 - Resumen mensual y anual de ingresos, gastos y ahorro
 - Gastos por categoría y comparación con el mes anterior
-- Presupuestos por categoría y gastos fijos automáticos (con mes de inicio)
+- Presupuestos por categoría
+- Gastos e ingresos fijos que se apuntan solos cada mes (con mes de inicio)
 - Categorías de gasto e ingreso editables
 - Se puede ir apuntando ya el mes que viene
 - Metas de ahorro
