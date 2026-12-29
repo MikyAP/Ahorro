@@ -1033,7 +1033,19 @@
       freq: parseInt($("#recFreq").value, 10) || 1
     };
     if (!(data.amount > 0)) { toast("Pon un importe mayor que 0"); return; }
-    if (editingRec) { delete editingRec.cat; delete editingRec.goalId; Object.assign(editingRec, data); }
+    if (editingRec) {
+      delete editingRec.cat; delete editingRec.goalId; Object.assign(editingRec, data);
+      // Los movimientos que ya creó este fijo (de este mes en adelante) se actualizan también
+      for (const t of state.tx) {
+        if (t.recId !== editingRec.id || monthOf(t.date) < thisMonth()) continue;
+        const m = monthOf(t.date);
+        t.amount = data.amount; t.note = data.note;
+        t.date = `${m}-${pad(Math.min(data.day, daysIn(m)))}`;
+        delete t.cat; delete t.goalId; delete t.dir;
+        if (data.type === "ahorro") Object.assign(t, { type: "ahorro", dir: "apartar", goalId: data.goalId || "" });
+        else Object.assign(t, { type: data.type, cat: data.cat });
+      }
+    }
     else state.recurring.push({ id: uid(), created: thisMonth(), ...data });
     save(); applyRecurring(); $("#recDialog").close(); render();
     toast(recType === "ingreso" ? "Ingreso fijo guardado" : recType === "ahorro" ? "🐷 Ahorro fijo guardado" : "Gasto fijo guardado");
