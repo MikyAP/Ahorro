@@ -83,6 +83,8 @@
   .stat.big { grid-column: 1 / -1; }
   .stat.big .value { font-size: 28px; }
   .pos { color: var(--good); }
+  .sav { color: var(--accent); }
+  .hint { font-size: 13px; color: var(--text-2); margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .neg { color: var(--bad); }
 
   /* Barras por categoría */
@@ -126,7 +128,7 @@
   }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   .amount-input { font-size: 28px !important; font-weight: 700; text-align: center; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-2); border-radius: 10px; padding: 3px; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--surface-2); border-radius: 10px; padding: 3px; }
   .seg button { border: 0; background: transparent; padding: 8px; border-radius: 8px; cursor: pointer; font-weight: 600; color: var(--text-2); }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
   .btn { border: 0; border-radius: 10px; padding: 11px 14px; cursor: pointer; font-weight: 600; background: var(--surface-2); }
@@ -221,7 +223,10 @@
         </div>
         <div class="stat"><div class="label">Ingresos</div><div class="value" id="sInc">0 €</div></div>
         <div class="stat"><div class="label">Gastos</div><div class="value" id="sExp">0 €</div></div>
+        <div class="stat"><div class="label">🐷 Apartado a ahorro</div><div class="value sav" id="sSaved">0 €</div></div>
+        <div class="stat"><div class="label">Sin apartar</div><div class="value" id="sFree">0 €</div></div>
       </div>
+      <button class="btn primary" id="saveBtn" style="width:100%;margin-top:10px">🐷 Apartar a ahorro</button>
     </div>
 
     <div class="card">
@@ -260,6 +265,7 @@
           <div class="stat"><div class="label">Gastos</div><div class="value" id="yExp">0 €</div></div>
           <div class="stat"><div class="label">Gasto medio / mes</div><div class="value" id="yAvgExp">0 €</div></div>
           <div class="stat"><div class="label">Ahorro medio / mes</div><div class="value" id="yAvgNet">0 €</div></div>
+          <div class="stat big"><div class="label">🐷 Apartado a ahorro en el año</div><div class="value sav" id="ySaved">0 €</div></div>
         </div>
         <div class="muted" id="yMonthsNote" style="font-size:12px;margin-top:8px"></div>
       </div>
@@ -315,6 +321,13 @@
   <!-- METAS -->
   <section class="view" id="view-metas">
     <div class="card">
+      <div class="stat">
+        <div class="label">🐷 En la hucha</div>
+        <div class="value sav" id="huchaTotal" style="font-size:28px">0 €</div>
+        <div class="label" id="huchaDetail"></div>
+      </div>
+    </div>
+    <div class="card">
       <h2>Metas de ahorro <button class="btn small" id="addGoal">+ Nueva</button></h2>
       <div id="goalList"></div>
     </div>
@@ -368,10 +381,18 @@
     <div class="seg" id="txType">
       <button type="button" data-type="gasto" class="on">Gasto</button>
       <button type="button" data-type="ingreso">Ingreso</button>
+      <button type="button" data-type="ahorro">🐷 Ahorro</button>
+    </div>
+    <div id="txSaveBox" hidden>
+      <div class="seg" id="txDir" style="margin-top:10px">
+        <button type="button" data-dir="apartar" class="on">Apartar</button>
+        <button type="button" data-dir="sacar">Sacar</button>
+      </div>
     </div>
     <label class="f">Importe (€)</label>
     <input type="number" id="txAmount" class="amount-input" inputmode="decimal" step="0.01" min="0" placeholder="0,00" required>
-    <label class="f">Categoría</label>
+    <div class="hint" id="txFreeHint" hidden><span id="txFreeText"></span><button type="button" class="btn small" id="txUseAll">Usar todo</button></div>
+    <label class="f" id="txCatLabel">Categoría</label>
     <div class="chips" id="txCats"></div>
     <label class="f">Fecha</label>
     <input type="date" id="txDate" required>
@@ -419,7 +440,7 @@
     <input type="text" id="goalName" placeholder="Ej.: Fondo de emergencia, viaje…" required maxlength="50">
     <label class="f">Objetivo (€)</label>
     <input type="number" id="goalTarget" inputmode="decimal" step="0.01" min="1" required>
-    <label class="f">Ya ahorrado (€)</label>
+    <label class="f">Ahorrado antes de empezar (€)</label>
     <input type="number" id="goalSaved" inputmode="decimal" step="0.01" min="0" value="0">
     <label class="f">Fecha límite (opcional)</label>
     <input type="month" id="goalDeadline">
@@ -518,11 +539,22 @@
 
   // ---------- Cálculos ----------
   const txOfMonth = ym => state.tx.filter(t => monthOf(t.date) === ym);
-  function totals(ym) {
-    let inc = 0, exp = 0;
-    for (const t of txOfMonth(ym)) t.type === "ingreso" ? inc += t.amount : exp += t.amount;
-    return { inc, exp, net: inc - exp };
+  // Ahorro: "apartar" suma a la hucha, "sacar" resta
+  const sv = t => t.type === "ahorro" ? (t.dir === "sacar" ? -t.amount : t.amount) : 0;
+  function sumUp(list) {
+    let inc = 0, exp = 0, saved = 0;
+    for (const t of list) {
+      if (t.type === "ingreso") inc += t.amount;
+      else if (t.type === "gasto") exp += t.amount;
+      else saved += sv(t);
+    }
+    return { inc, exp, net: inc - exp, saved, free: inc - exp - saved };
   }
+  const totals = ym => sumUp(txOfMonth(ym));
+  const goalTotal = g => (g.saved || 0) + state.tx.reduce((s, t) => s + (t.goalId === g.id ? sv(t) : 0), 0);
+  const goalName = id => state.goals.find(g => g.id === id)?.name;
+  const SAVE_CAT = { emoji: "🐷", name: "Ahorro" };
+  const txCatInfo = t => t.type === "ahorro" ? SAVE_CAT : catById(t.cat);
   const txOfYear = y => state.tx.filter(t => t.date.slice(0, 4) === y);
   function byCatList(list) {
     const map = {};
@@ -558,7 +590,10 @@
     $("#monthMode").hidden = ui.period !== "mes";
     $("#yearMode").hidden = ui.period !== "año";
     if (ui.period === "año") return renderYear();
-    const { inc, exp, net } = totals(ui.month);
+    const { inc, exp, net, saved, free } = totals(ui.month);
+    $("#sSaved").textContent = money(saved);
+    $("#sFree").textContent = money(free);
+    $("#sFree").className = "value " + (free < 0 ? "neg" : "");
     $("#sInc").textContent = money(inc);
     $("#sExp").textContent = money(exp);
     const sNet = $("#sNet");
@@ -610,9 +645,8 @@
   function renderYear() {
     const y = ui.month.slice(0, 4);
     const list = txOfYear(y);
-    let inc = 0, exp = 0;
-    for (const t of list) t.type === "ingreso" ? inc += t.amount : exp += t.amount;
-    const net = inc - exp;
+    const { inc, exp, net, saved: ySaved } = sumUp(list);
+    $("#ySaved").textContent = money(ySaved);
     const months = Array.from({ length: 12 }, (_, i) => `${y}-${pad(i + 1)}`);
     const data = months.map(m => ({ m, ...totals(m) }));
     const active = data.filter(d => d.inc || d.exp);
@@ -712,22 +746,33 @@
   function renderMovs() {
     const sel = $("#catFilter");
     sel.innerHTML = `<option value="">Todas las categorías</option>` +
-      [...state.cats, ...state.incCats].map(c => `<option value="${esc(c.id)}">${c.emoji} ${esc(c.name)}</option>`).join("");
+      [...state.cats, ...state.incCats].map(c => `<option value="${esc(c.id)}">${c.emoji} ${esc(c.name)}</option>`).join("") +
+      `<option value="__ahorro">🐷 Ahorro</option>`;
     sel.value = ui.catFilter;
     const q = ui.search.trim().toLowerCase();
     const list = txOfMonth(ui.month)
-      .filter(t => !ui.catFilter || t.cat === ui.catFilter)
-      .filter(t => !q || (t.note || "").toLowerCase().includes(q) || catById(t.cat).name.toLowerCase().includes(q))
+      .filter(t => !ui.catFilter || (ui.catFilter === "__ahorro" ? t.type === "ahorro" : t.cat === ui.catFilter && t.type !== "ahorro"))
+      .filter(t => !q || (t.note || "").toLowerCase().includes(q) || txCatInfo(t).name.toLowerCase().includes(q) || (goalName(t.goalId) || "").toLowerCase().includes(q))
       .sort((a, b) => b.date.localeCompare(a.date) || (b.id > a.id ? 1 : -1));
     if (!list.length) { $("#txList").innerHTML = `<div class="empty">No hay movimientos ${ui.catFilter || q ? "con ese filtro" : "este mes"}.</div>`; return; }
     let html = "", lastDay = "";
     let sum = 0;
     for (const t of list) {
-      sum += t.type === "ingreso" ? t.amount : -t.amount;
+      sum += t.type === "ingreso" ? t.amount : t.type === "gasto" ? -t.amount : sv(t);
       if (t.date !== lastDay) {
         lastDay = t.date;
         const [y, m, d] = t.date.split("-").map(Number);
         html += `<div class="day-head">${new Date(y, m - 1, d).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}</div>`;
+      }
+      if (t.type === "ahorro") {
+        const gn = goalName(t.goalId), out = t.dir === "sacar";
+        const what = out ? "Sacado del ahorro" : "Apartado a ahorro";
+        html += `<div class="tx" data-id="${t.id}">
+          <div class="emoji">🐷</div>
+          <div class="info"><div class="t">${esc(t.note || (gn ? "Meta: " + gn : what))}</div><div class="s">${what}${gn ? " · " + esc(gn) : ""}</div></div>
+          <div class="amount sav">${out ? "−" : "+"}${money(t.amount)}</div>
+        </div>`;
+        continue;
       }
       const c = catById(t.cat);
       html += `<div class="tx" data-id="${t.id}">
@@ -774,25 +819,30 @@
   }
 
   function renderMetas() {
+    const inGoals = state.goals.reduce((s, g) => s + goalTotal(g), 0);
+    const general = state.tx.reduce((s, t) => s + (t.type === "ahorro" && !goalName(t.goalId) ? sv(t) : 0), 0);
+    $("#huchaTotal").textContent = money(inGoals + general);
+    $("#huchaDetail").textContent = state.goals.length ? `${money(inGoals)} en metas · ${money(general)} sin meta` : "Lo que vas apartando de tus ingresos";
     $("#goalList").innerHTML = state.goals.length ? state.goals.map(g => {
-      const p = Math.min(1, g.saved / g.target);
+      const have = goalTotal(g);
+      const p = Math.max(0, Math.min(1, have / g.target));
       let extra = "";
-      if (g.deadline && g.saved < g.target) {
+      if (g.deadline && have < g.target) {
         const months = monthsBetween(thisMonth(), g.deadline);
-        extra = months > 0 ? `Para llegar a tiempo: <b>${money((g.target - g.saved) / months)}</b> al mes durante ${months} ${months === 1 ? "mes" : "meses"}`
+        extra = months > 0 ? `Para llegar a tiempo: <b>${money((g.target - have) / months)}</b> al mes durante ${months} ${months === 1 ? "mes" : "meses"}`
           : `<span class="tag over">⚠ Fecha límite superada</span>`;
-      } else if (g.saved >= g.target) extra = `🎉 ¡Meta conseguida!`;
+      } else if (have >= g.target) extra = `🎉 ¡Meta conseguida!`;
       return `<div class="budget">
         <div class="row"><b>${esc(g.name)}</b><button class="btn small" data-goal-edit="${g.id}">Editar</button></div>
-        <div class="row" style="margin-top:4px;font-variant-numeric:tabular-nums"><span>${money(g.saved)} de ${money(g.target)}</span><span class="muted">${Math.round(p * 100)} %</span></div>
+        <div class="row" style="margin-top:4px;font-variant-numeric:tabular-nums"><span>${money(have)} de ${money(g.target)}</span><span class="muted">${Math.round(p * 100)} %</span></div>
         <div class="progress"><div style="width:${p * 100}%;background:var(--good)"></div></div>
         ${extra ? `<div style="font-size:13px;margin-top:6px">${extra}</div>` : ""}
         <div class="actions" style="margin-top:8px">
           <button class="btn small" data-goal-add="${g.id}">+ Aportar</button>
-          <button class="btn small" data-goal-sub="${g.id}">− Retirar</button>
+          <button class="btn small" data-goal-sub="${g.id}">− Sacar</button>
         </div>
       </div>`;
-    }).join("") : `<div class="empty">Crea una meta (un viaje, un colchón para imprevistos…) y ve apuntando lo que apartas.</div>`;
+    }).join("") : `<div class="empty">Crea una meta (un viaje, un colchón para imprevistos…) y ve apartando dinero para ella.</div>`;
   }
   function monthsBetween(a, b) {
     const [ya, ma] = a.split("-").map(Number), [yb, mb] = b.split("-").map(Number);
@@ -812,11 +862,14 @@
   }
 
   // ---------- Diálogo de movimiento ----------
-  let editingTx = null, txType = "gasto", txCat = null;
-  function openTx(tx) {
+  let editingTx = null, txType = "gasto", txCat = null, txDir = "apartar", txGoal = "";
+  function openTx(tx, preset) {
     editingTx = tx || null;
-    txType = tx ? tx.type : "gasto";
-    txCat = tx ? tx.cat : null;
+    const src = tx || preset || {};
+    txType = src.type || "gasto";
+    txCat = src.cat || null;
+    txDir = src.dir || "apartar";
+    txGoal = src.goalId || "";
     $("#txTitle").textContent = tx ? "Editar movimiento" : "Nuevo movimiento";
     $("#txAmount").value = tx ? tx.amount : "";
     const defDate = ui.month === thisMonth() ? todayStr() : `${ui.month}-01`;
@@ -827,27 +880,62 @@
     $("#txDialog").showModal();
     if (!tx) setTimeout(() => $("#txAmount").focus(), 50);
   }
+  function freeFor(date) {
+    let free = totals(monthOf(date || ui.month + "-01")).free;
+    if (editingTx && editingTx.type === "ahorro" && monthOf(editingTx.date) === monthOf(date)) free += sv(editingTx);
+    return Math.round(free * 100) / 100;
+  }
   function paintTxType() {
     $$("#txType button").forEach(b => b.classList.toggle("on", b.dataset.type === txType));
+    const isSave = txType === "ahorro";
+    $("#txSaveBox").hidden = !isSave;
+    $("#txFreeHint").hidden = !isSave;
+    $("#txCatLabel").textContent = isSave ? "¿Para qué meta?" : "Categoría";
+    $("#txNote").placeholder = isSave ? "Ej.: Ahorro de enero" : "Ej.: Mercadona, cena con amigos…";
+    if (isSave) {
+      $$("#txDir button").forEach(b => b.classList.toggle("on", b.dataset.dir === txDir));
+      if (txGoal && !goalName(txGoal)) txGoal = "";
+      const opts = [{ id: "", emoji: "🐷", name: "Sin meta" }, ...state.goals.map(g => ({ id: g.id, emoji: "🏆", name: g.name }))];
+      $("#txCats").innerHTML = opts.map(o => `<button type="button" class="chip ${o.id === txGoal ? "on" : ""}" data-goal="${esc(o.id)}">${o.emoji} ${esc(o.name)}</button>`).join("");
+      const free = freeFor($("#txDate").value);
+      if (txDir === "apartar") {
+        $("#txFreeText").textContent = free > 0 ? `Te quedan ${money(free)} sin apartar este mes` : "No te queda nada sin apartar este mes";
+        $("#txUseAll").hidden = !(free > 0);
+      } else {
+        const have = txGoal ? goalTotal(state.goals.find(g => g.id === txGoal)) : null;
+        $("#txFreeText").textContent = have != null ? `En esta meta hay ${money(have)}` : "El dinero que saques vuelve a estar disponible este mes";
+        $("#txUseAll").hidden = true;
+      }
+      return;
+    }
     const cats = txType === "gasto" ? state.cats : state.incCats;
     if (!cats.some(c => c.id === txCat)) txCat = cats[0]?.id;
     $("#txCats").innerHTML = cats.map(c => `<button type="button" class="chip ${c.id === txCat ? "on" : ""}" data-cat="${esc(c.id)}">${c.emoji} ${esc(c.name)}</button>`).join("");
   }
   $("#txType").onclick = e => { const b = e.target.closest("button"); if (b) { txType = b.dataset.type; paintTxType(); } };
-  $("#txCats").onclick = e => { const b = e.target.closest(".chip"); if (b) { txCat = b.dataset.cat; paintTxType(); } };
+  $("#txCats").onclick = e => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    if (txType === "ahorro") txGoal = b.dataset.goal; else txCat = b.dataset.cat;
+    paintTxType();
+  };
+  $("#txDir").onclick = e => { const b = e.target.closest("button"); if (b) { txDir = b.dataset.dir; paintTxType(); } };
+  $("#txUseAll").onclick = () => { const f = freeFor($("#txDate").value); if (f > 0) $("#txAmount").value = f; };
+  $("#txDate").addEventListener("change", () => { if (txType === "ahorro") paintTxType(); });
   $("#txCancel").onclick = () => $("#txDialog").close();
   $("#txForm").onsubmit = e => {
     e.preventDefault();
     const amount = Math.round(parseFloat(String($("#txAmount").value).replace(",", ".")) * 100) / 100;
     if (!(amount > 0)) { toast("Pon un importe mayor que 0"); return; }
-    const data = { type: txType, amount, cat: txCat, date: $("#txDate").value, note: $("#txNote").value.trim() };
+    const base = { type: txType, amount, date: $("#txDate").value, note: $("#txNote").value.trim() };
+    const data = txType === "ahorro" ? { ...base, dir: txDir, goalId: txGoal } : { ...base, cat: txCat };
+    if (editingTx) { delete editingTx.cat; delete editingTx.dir; delete editingTx.goalId; }
     if (editingTx) Object.assign(editingTx, data);
     else state.tx.push({ id: uid(), ...data });
     save();
     $("#txDialog").close();
     ui.month = monthOf(data.date);
     render();
-    toast(editingTx ? "Movimiento actualizado" : "Movimiento guardado");
+    toast(editingTx ? "Movimiento actualizado" : txType === "ahorro" ? (txDir === "sacar" ? "Sacado del ahorro" : "🐷 Apartado a ahorro") : "Movimiento guardado");
   };
   $("#txDelete").onclick = () => {
     if (!editingTx || !confirm("¿Borrar este movimiento?")) return;
@@ -934,7 +1022,9 @@
     save(); $("#goalDialog").close(); render();
   };
   $("#goalDelete").onclick = () => {
-    if (!editingGoal || !confirm("¿Borrar esta meta?")) return;
+    if (!editingGoal || !confirm("¿Borrar esta meta? Lo que hayas apartado para ella pasa a ahorro sin meta.")) return;
+    const left = goalTotal(editingGoal) - state.tx.reduce((s, t) => s + (t.goalId === editingGoal.id ? sv(t) : 0), 0);
+    if (left > 0) state.tx.push({ id: uid(), type: "ahorro", dir: "apartar", amount: left, goalId: "", date: todayStr(), note: `Ahorro previo de «${editingGoal.name}»` });
     state.goals = state.goals.filter(g => g !== editingGoal);
     save(); $("#goalDialog").close(); render();
   };
@@ -943,11 +1033,7 @@
     const find = id => state.goals.find(g => g.id === id);
     if (t.dataset.goalEdit) openGoal(find(t.dataset.goalEdit));
     const addId = t.dataset.goalAdd, subId = t.dataset.goalSub;
-    if (addId || subId) {
-      const g = find(addId || subId);
-      const v = parseFloat((prompt(addId ? "¿Cuánto apartas? (€)" : "¿Cuánto retiras? (€)") || "").replace(",", "."));
-      if (v > 0) { g.saved = Math.max(0, Math.round((g.saved + (addId ? v : -v)) * 100) / 100); save(); render(); }
-    }
+    if (addId || subId) openTx(null, { type: "ahorro", dir: addId ? "apartar" : "sacar", goalId: addId || subId });
   };
 
   // ---------- Categorías ----------
@@ -1005,7 +1091,9 @@
     const q = s => `"${String(s ?? "").replace(/"/g, '""')}"`;
     const lines = [["Fecha", "Tipo", "Categoría", "Concepto", "Importe"].join(";")];
     [...state.tx].sort((a, b) => a.date.localeCompare(b.date)).forEach(t => {
-      lines.push([t.date, t.type, q(catById(t.cat).name), q(t.note), (t.type === "gasto" ? -t.amount : t.amount).toFixed(2).replace(".", ",")].join(";"));
+      const cat = t.type === "ahorro" ? (goalName(t.goalId) ? "Ahorro · " + goalName(t.goalId) : "Ahorro") : catById(t.cat).name;
+      const val = t.type === "gasto" ? -t.amount : t.type === "ahorro" ? -sv(t) : t.amount;
+      lines.push([t.date, t.type === "ahorro" ? (t.dir === "sacar" ? "sacar ahorro" : "apartar ahorro") : t.type, q(cat), q(t.note), val.toFixed(2).replace(".", ",")].join(";"));
     });
     download(`ahorro-movimientos-${todayStr()}.csv`, "\ufeff" + lines.join("\r\n"), "text/csv;charset=utf-8");
   };
@@ -1031,6 +1119,7 @@
   };
   $("#periodSeg").onclick = e => { const b = e.target.closest("button"); if (b) { ui.period = b.dataset.p; render(); } };
   $("#fab").onclick = () => openTx();
+  $("#saveBtn").onclick = () => openTx(null, { type: "ahorro", dir: "apartar", goalId: "" });
   $("#txList").onclick = e => { const el = e.target.closest(".tx"); if (el) openTx(state.tx.find(t => t.id === el.dataset.id)); };
   $("#catBars").onclick = e => { const el = e.target.closest(".catbar"); if (el) { ui.catFilter = el.dataset.cat; ui.search = ""; $("#search").value = ""; renderMovs(); go("movs"); } };
   $("#catFilter").onchange = e => { ui.catFilter = e.target.value; renderMovs(); };
