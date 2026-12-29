@@ -4,9 +4,11 @@ App web para controlar mis gastos y ahorrar. Funciona en GitHub Pages, sin servi
 
 **Abrir:** https://mikyap.github.io/Ahorro/
 
-- Resumen mensual de ingresos, gastos y ahorro
+- Resumen mensual y anual de ingresos, gastos y ahorro
 - Gastos por categoría y comparación con el mes anterior
-- Presupuestos por categoría y gastos fijos automáticos
+- Presupuestos por categoría y gastos fijos automáticos (con mes de inicio)
+- Categorías de gasto e ingreso editables
+- Se puede ir apuntando ya el mes que viene
 - Metas de ahorro
 - Copia de seguridad (JSON) y exportación a CSV
 

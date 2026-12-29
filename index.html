@@ -207,6 +207,11 @@
 <main>
   <!-- RESUMEN -->
   <section class="view active" id="view-resumen">
+    <div class="seg" id="periodSeg" style="margin:4px 0 0">
+      <button type="button" data-p="mes" class="on">Mes</button>
+      <button type="button" data-p="año">Año</button>
+    </div>
+    <div id="monthMode">
     <div class="card">
       <div class="hero">
         <div class="stat big">
@@ -240,6 +245,47 @@
         <summary>Ver como tabla</summary>
         <table class="data" id="monthTable"></table>
       </details>
+    </div>
+    </div>
+
+    <div id="yearMode" hidden>
+      <div class="card">
+        <div class="hero">
+          <div class="stat big">
+            <div class="label">Ahorro del año</div>
+            <div class="value" id="yNet">0 €</div>
+            <div class="label" id="yRate"></div>
+          </div>
+          <div class="stat"><div class="label">Ingresos</div><div class="value" id="yInc">0 €</div></div>
+          <div class="stat"><div class="label">Gastos</div><div class="value" id="yExp">0 €</div></div>
+          <div class="stat"><div class="label">Gasto medio / mes</div><div class="value" id="yAvgExp">0 €</div></div>
+          <div class="stat"><div class="label">Ahorro medio / mes</div><div class="value" id="yAvgNet">0 €</div></div>
+        </div>
+        <div class="muted" id="yMonthsNote" style="font-size:12px;margin-top:8px"></div>
+      </div>
+
+      <div class="card">
+        <h2>¿En qué se fue el dinero?</h2>
+        <div id="yCatBars"></div>
+      </div>
+
+      <div class="card">
+        <h2>Destacados</h2>
+        <div id="yBest"></div>
+      </div>
+
+      <div class="card">
+        <h2>Mes a mes <small>toca un mes para abrirlo</small></h2>
+        <div class="legend">
+          <span><i style="background:var(--series-1)"></i>Ingresos</span>
+          <span><i style="background:var(--series-2)"></i>Gastos</span>
+        </div>
+        <div class="chart-wrap" id="yearChart"></div>
+        <details>
+          <summary>Ver como tabla</summary>
+          <table class="data" id="yearTable"></table>
+        </details>
+      </div>
     </div>
   </section>
 
@@ -279,7 +325,12 @@
     <div class="card">
       <h2>Categorías de gasto <button class="btn small" id="addCat">+ Añadir</button></h2>
       <p class="muted" style="font-size:13px;margin:0 0 6px">Emoji · nombre · presupuesto mensual (vacío = sin límite)</p>
-      <div id="catEdit"></div>
+      <div id="catEdit" data-kind="gasto"></div>
+    </div>
+    <div class="card">
+      <h2>Categorías de ingreso <button class="btn small" id="addIncCat">+ Añadir</button></h2>
+      <p class="muted" style="font-size:13px;margin:0 0 6px">Emoji · nombre (nómina, ventas, Bizum…)</p>
+      <div id="incCatEdit" data-kind="ingreso"></div>
     </div>
     <div class="card">
       <h2>Copia de seguridad</h2>
@@ -346,6 +397,8 @@
     <select id="recCat"></select>
     <label class="f">Día del mes en que se cobra</label>
     <input type="number" id="recDay" min="1" max="31" value="1" required>
+    <label class="f">Empieza en</label>
+    <input type="month" id="recStart" required>
     <div class="actions">
       <button type="button" class="btn danger" id="recDelete" hidden>Borrar</button>
       <button type="button" class="btn" id="recCancel">Cancelar</button>
@@ -400,35 +453,45 @@
     ["🍽️", "Restaurantes"], ["☕", "Caprichos"], ["🛍️", "Compras"], ["🎮", "Ocio"],
     ["📺", "Suscripciones"], ["💊", "Salud"], ["🎁", "Regalos"], ["📦", "Otros"]
   ].map(([emoji, name]) => ({ id: uid(), emoji, name, budget: null }));
-  const INC_CATS = [
+  const DEFAULT_INC_CATS = () => [
     { id: "inc-nomina", emoji: "💼", name: "Nómina" },
     { id: "inc-extra", emoji: "✨", name: "Extra / ventas" },
     { id: "inc-otros", emoji: "💶", name: "Otros ingresos" }
   ];
+  const withDefaults = s => {
+    const out = { tx: [], cats: DEFAULT_CATS, incCats: DEFAULT_INC_CATS(), recurring: [], applied: {}, goals: [], ...s };
+    if (!Array.isArray(out.incCats) || !out.incCats.length) out.incCats = DEFAULT_INC_CATS();
+    return out;
+  };
 
   // ---------- Estado ----------
   let state = load();
-  const ui = { month: thisMonth(), view: "resumen", catFilter: "", search: "" };
+  const ui = { month: thisMonth(), view: "resumen", period: "mes", catFilter: "", search: "" };
 
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) {
-        const s = JSON.parse(raw);
-        return { tx: [], cats: DEFAULT_CATS, recurring: [], applied: {}, goals: [], ...s };
-      }
+      if (raw) return withDefaults(JSON.parse(raw));
     } catch (e) { console.warn(e); }
-    return { v: 1, tx: [], cats: DEFAULT_CATS, recurring: [], applied: {}, goals: [] };
+    return withDefaults({ v: 1 });
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { toast("No se pudo guardar (¿almacenamiento lleno?)"); }
   }
-  const catById = id => state.cats.find(c => c.id === id) || INC_CATS.find(c => c.id === id) || { emoji: "❔", name: "Sin categoría" };
+  const catById = id => state.cats.find(c => c.id === id) || state.incCats.find(c => c.id === id) || { emoji: "❔", name: "Sin categoría" };
+
+  // Se puede ir hasta el mes que viene (o hasta el último mes con movimientos)
+  function maxMonth() {
+    let m = addMonths(thisMonth(), 1);
+    for (const t of state.tx) { const tm = monthOf(t.date); if (tm > m) m = tm; }
+    return m;
+  }
 
   // ---------- Gastos fijos automáticos ----------
+  // Mes actual: se apuntan al llegar su día. Meses futuros que abras: se apuntan ya, para que veas lo comprometido.
   function applyRecurring() {
-    const now = thisMonth();
+    const now = ui.month > thisMonth() ? ui.month : thisMonth();
     let changed = false;
     for (const r of state.recurring) {
       let m = r.start || now;
@@ -437,7 +500,7 @@
         if (!state.applied[key]) {
           const day = Math.min(r.day || 1, daysIn(m));
           const date = `${m}-${pad(day)}`;
-          if (date <= todayStr()) {
+          if (date <= todayStr() || m > thisMonth()) {
             state.tx.push({ id: uid(), type: "gasto", amount: r.amount, cat: r.cat, date, note: r.note, recId: r.id });
             state.applied[key] = true;
             changed = true;
@@ -456,6 +519,12 @@
     for (const t of txOfMonth(ym)) t.type === "ingreso" ? inc += t.amount : exp += t.amount;
     return { inc, exp, net: inc - exp };
   }
+  const txOfYear = y => state.tx.filter(t => t.date.slice(0, 4) === y);
+  function byCatList(list) {
+    const map = {};
+    for (const t of list) if (t.type === "gasto") map[t.cat] = (map[t.cat] || 0) + t.amount;
+    return map;
+  }
   function byCat(ym) {
     const map = {};
     for (const t of txOfMonth(ym)) if (t.type === "gasto") map[t.cat] = (map[t.cat] || 0) + t.amount;
@@ -463,10 +532,16 @@
   }
 
   // ---------- Render ----------
+  const yearMode = () => ui.view === "resumen" && ui.period === "año";
+  function renderHeader() {
+    const ml = monthName(ui.month).replace(" de ", " ");
+    const atEnd = yearMode() ? ui.month.slice(0, 4) >= maxMonth().slice(0, 4) : ui.month >= maxMonth();
+    $("#monthLabel").textContent = yearMode() ? "Año " + ui.month.slice(0, 4) : ml[0].toUpperCase() + ml.slice(1);
+    $("#nextMonth").disabled = atEnd;
+    $("#nextMonth").style.opacity = atEnd ? .35 : 1;
+  }
   function render() {
-    const ml = monthName(ui.month).replace(" de ", " "); $("#monthLabel").textContent = ml[0].toUpperCase() + ml.slice(1);
-    $("#nextMonth").disabled = ui.month >= thisMonth();
-    $("#nextMonth").style.opacity = ui.month >= thisMonth() ? .35 : 1;
+    renderHeader();
     renderResumen();
     renderMovs();
     renderPresu();
@@ -475,6 +550,10 @@
   }
 
   function renderResumen() {
+    $$("#periodSeg button").forEach(b => b.classList.toggle("on", b.dataset.p === ui.period));
+    $("#monthMode").hidden = ui.period !== "mes";
+    $("#yearMode").hidden = ui.period !== "año";
+    if (ui.period === "año") return renderYear();
     const { inc, exp, net } = totals(ui.month);
     $("#sInc").textContent = money(inc);
     $("#sExp").textContent = money(exp);
@@ -485,17 +564,7 @@
 
     // Barras por categoría (ordenadas de mayor a menor)
     const cats = byCat(ui.month);
-    const rows = Object.entries(cats).sort((a, b) => b[1] - a[1]);
-    const max = rows.length ? rows[0][1] : 0;
-    $("#catBars").innerHTML = rows.length ? rows.map(([id, v]) => {
-      const c = catById(id);
-      const pct = exp ? Math.round(v / exp * 100) : 0;
-      return `<div class="catbar" data-cat="${esc(id)}" title="${esc(c.name)}: ${money(v)} (${pct} %)">
-        <div class="name">${c.emoji} ${esc(c.name)}</div>
-        <div class="track"><div class="fill" style="width:${Math.max(2, v / max * 100)}%"></div></div>
-        <div class="amt">${money(v)}<small>${pct} %</small></div>
-      </div>`;
-    }).join("") : `<div class="empty">Aún no hay gastos este mes.<br>Pulsa <b>+</b> para añadir el primero.</div>`;
+    $("#catBars").innerHTML = catBarsHtml(cats, exp) || `<div class="empty">Aún no hay gastos este mes.<br>Pulsa <b>+</b> para añadir el primero.</div>`;
 
     // Comparación con el mes anterior
     const prev = byCat(addMonths(ui.month, -1));
@@ -515,11 +584,72 @@
     }
     $("#insights").innerHTML = ins.join("") || `<div class="muted" style="font-size:14px">Cuando tengas dos meses de datos verás aquí en qué gastas más o menos.</div>`;
 
-    renderMonthChart();
+    renderBarsChart(Array.from({ length: 6 }, (_, i) => addMonths(ui.month, i - 5)), $("#monthChart"), $("#monthTable"));
   }
 
-  function renderMonthChart() {
-    const months = Array.from({ length: 6 }, (_, i) => addMonths(ui.month, i - 5));
+  function catBarsHtml(cats, total, perMonth) {
+    const rows = Object.entries(cats).sort((a, b) => b[1] - a[1]);
+    if (!rows.length) return "";
+    const max = rows[0][1];
+    return rows.map(([id, v]) => {
+      const c = catById(id);
+      const pct = total ? Math.round(v / total * 100) : 0;
+      const sub = perMonth ? `${eur0.format(v / perMonth)}/mes` : `${pct} %`;
+      return `<div class="catbar" data-cat="${esc(id)}" title="${esc(c.name)}: ${money(v)} (${pct} %)">
+        <div class="name">${c.emoji} ${esc(c.name)}</div>
+        <div class="track"><div class="fill" style="width:${Math.max(2, v / max * 100)}%"></div></div>
+        <div class="amt">${money(v)}<small>${sub}</small></div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderYear() {
+    const y = ui.month.slice(0, 4);
+    const list = txOfYear(y);
+    let inc = 0, exp = 0;
+    for (const t of list) t.type === "ingreso" ? inc += t.amount : exp += t.amount;
+    const net = inc - exp;
+    const months = Array.from({ length: 12 }, (_, i) => `${y}-${pad(i + 1)}`);
+    const data = months.map(m => ({ m, ...totals(m) }));
+    const active = data.filter(d => d.inc || d.exp);
+    const n = Math.max(1, active.length);
+
+    $("#yInc").textContent = money(inc);
+    $("#yExp").textContent = money(exp);
+    const yNet = $("#yNet");
+    yNet.textContent = (net > 0 ? "+" : "") + money(net);
+    yNet.className = "value " + (net > 0 ? "pos" : net < 0 ? "neg" : "");
+    $("#yRate").textContent = inc > 0 ? `Has ahorrado el ${Math.round(net / inc * 100)} % de lo que has ingresado` : "Añade tus ingresos para ver tu tasa de ahorro";
+    $("#yAvgExp").textContent = eur0.format(exp / n);
+    const avgNet = net / n;
+    $("#yAvgNet").textContent = (avgNet > 0 ? "+" : "") + eur0.format(avgNet);
+    $("#yMonthsNote").textContent = active.length
+      ? `Medias calculadas sobre ${active.length} ${active.length === 1 ? "mes" : "meses"} con movimientos.`
+      : "";
+
+    const cats = byCatList(list);
+    $("#yCatBars").innerHTML = catBarsHtml(cats, exp, n) || `<div class="empty">Aún no hay gastos en ${y}.</div>`;
+
+    const best = [];
+    if (active.length) {
+      const nm = m => monthName(m, { month: "long" });
+      const topSave = [...active].sort((a, b) => b.net - a.net)[0];
+      const topExp = [...active].sort((a, b) => b.exp - a.exp)[0];
+      const lowExp = [...active].sort((a, b) => a.exp - b.exp)[0];
+      best.push(`<div class="insight">🏆 Mes con más ahorro: <b>${nm(topSave.m)}</b> (${money(topSave.net)})</div>`);
+      best.push(`<div class="insight">💸 Mes con más gasto: <b>${nm(topExp.m)}</b> (${money(topExp.exp)})</div>`);
+      if (active.length > 1) best.push(`<div class="insight">🧘 Mes con menos gasto: <b>${nm(lowExp.m)}</b> (${money(lowExp.exp)})</div>`);
+      const top = Object.entries(cats).sort((a, b) => b[1] - a[1])[0];
+      if (top && exp) { const c = catById(top[0]); best.push(`<div class="insight">${c.emoji} Donde más gastas: <b>${esc(c.name)}</b>, el ${Math.round(top[1] / exp * 100)} % del total</div>`); }
+      const fixed = state.recurring.reduce((s, r) => s + r.amount, 0);
+      if (fixed) best.push(`<div class="insight">📌 Tus gastos fijos suman <b>${money(fixed * 12)}</b> al año</div>`);
+    }
+    $("#yBest").innerHTML = best.join("") || `<div class="muted" style="font-size:14px">Aquí verás tus mejores y peores meses cuando tengas datos de ${y}.</div>`;
+
+    renderBarsChart(months, $("#yearChart"), $("#yearTable"), m => { ui.month = m <= maxMonth() ? m : maxMonth(); ui.period = "mes"; render(); window.scrollTo(0, 0); });
+  }
+
+  function renderBarsChart(months, wrap, table, onPick) {
     const data = months.map(m => ({ m, ...totals(m) }));
     const W = 340, H = 180, padL = 40, padB = 22, padT = 8;
     const plotW = W - padL - 4, plotH = H - padB - padT;
@@ -527,13 +657,13 @@
     const step = niceStep(maxV / 3);
     const top = Math.ceil(maxV / step) * step;
     const y = v => padT + plotH - v / top * plotH;
-    const groupW = plotW / 6, barW = Math.min(18, (groupW - 14) / 2), gap = 2;
+    const groupW = plotW / months.length, barW = Math.min(18, (groupW - (months.length > 6 ? 6 : 14)) / 2), gap = 2;
     const bar = (x, v) => {
       if (v <= 0) return "";
       const h = Math.max(1, plotH * v / top), yy = padT + plotH - h, r = Math.min(4, barW / 2, h);
       return `M${x},${padT + plotH}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + barW - r}Q${x + barW},${yy} ${x + barW},${yy + r}V${padT + plotH}Z`;
     };
-    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ingresos y gastos de los últimos 6 meses">`;
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ingresos y gastos por mes">`;
     for (let v = 0; v <= top; v += step) {
       svg += `<line class="grid" x1="${padL}" x2="${W - 4}" y1="${y(v)}" y2="${y(v)}"/>`;
       svg += `<text class="axis" x="${padL - 6}" y="${y(v) + 3}" text-anchor="end">${compact(v)}</text>`;
@@ -547,7 +677,6 @@
       svg += `<rect data-i="${i}" x="${gx}" y="0" width="${groupW}" height="${H}" fill="transparent" style="cursor:pointer"/>`;
     });
     svg += `</svg><div class="tooltip"></div>`;
-    const wrap = $("#monthChart");
     wrap.innerHTML = svg;
     const tip = $(".tooltip", wrap);
     const show = e => {
@@ -560,10 +689,14 @@
       tip.style.display = "block";
     };
     wrap.onmousemove = show;
-    wrap.onclick = show;
+    wrap.onclick = e => {
+      const r = e.target.closest("rect[data-i]");
+      if (onPick && r) return onPick(data[+r.dataset.i].m);
+      show(e);
+    };
     wrap.onmouseleave = () => tip.style.display = "none";
 
-    $("#monthTable").innerHTML = `<tr><th>Mes</th><th>Ingresos</th><th>Gastos</th><th>Ahorro</th></tr>` +
+    table.innerHTML = `<tr><th>Mes</th><th>Ingresos</th><th>Gastos</th><th>Ahorro</th></tr>` +
       data.map(d => `<tr><td>${monthName(d.m)}</td><td>${money(d.inc)}</td><td>${money(d.exp)}</td><td class="${d.net >= 0 ? "pos" : "neg"}">${money(d.net)}</td></tr>`).join("");
   }
   function niceStep(raw) {
@@ -575,7 +708,7 @@
   function renderMovs() {
     const sel = $("#catFilter");
     sel.innerHTML = `<option value="">Todas las categorías</option>` +
-      [...state.cats, ...INC_CATS].map(c => `<option value="${esc(c.id)}">${c.emoji} ${esc(c.name)}</option>`).join("");
+      [...state.cats, ...state.incCats].map(c => `<option value="${esc(c.id)}">${c.emoji} ${esc(c.name)}</option>`).join("");
     sel.value = ui.catFilter;
     const q = ui.search.trim().toLowerCase();
     const list = txOfMonth(ui.month)
@@ -659,13 +792,15 @@
   }
 
   function renderAjustes() {
-    if ($("#catEdit").contains(document.activeElement)) return; // no repintar mientras se escribe
-    $("#catEdit").innerHTML = state.cats.map(c => `<div class="list-row" data-cid="${c.id}">
-      <input type="text" value="${esc(c.emoji)}" data-f="emoji" style="width:46px;text-align:center" maxlength="4">
-      <input type="text" value="${esc(c.name)}" data-f="name" class="grow" maxlength="30">
-      <input type="number" value="${c.budget ?? ""}" data-f="budget" placeholder="€/mes" style="width:84px" inputmode="decimal" min="0">
-      <button class="icon-btn" data-delcat="${c.id}" aria-label="Borrar categoría" style="background:transparent">🗑️</button>
-    </div>`).join("");
+    for (const [el, cats, budget] of [[$("#catEdit"), state.cats, true], [$("#incCatEdit"), state.incCats, false]]) {
+      if (el.contains(document.activeElement)) continue; // no repintar mientras se escribe
+      el.innerHTML = cats.map(c => `<div class="list-row" data-cid="${esc(c.id)}">
+        <input type="text" value="${esc(c.emoji)}" data-f="emoji" style="width:46px;text-align:center" maxlength="4">
+        <input type="text" value="${esc(c.name)}" data-f="name" class="grow" maxlength="30">
+        ${budget ? `<input type="number" value="${c.budget ?? ""}" data-f="budget" placeholder="€/mes" style="width:84px" inputmode="decimal" min="0">` : ""}
+        <button class="icon-btn" data-delcat="${esc(c.id)}" aria-label="Borrar categoría" style="background:transparent">🗑️</button>
+      </div>`).join("");
+    }
   }
 
   // ---------- Diálogo de movimiento ----------
@@ -686,7 +821,7 @@
   }
   function paintTxType() {
     $$("#txType button").forEach(b => b.classList.toggle("on", b.dataset.type === txType));
-    const cats = txType === "gasto" ? state.cats : INC_CATS;
+    const cats = txType === "gasto" ? state.cats : state.incCats;
     if (!cats.some(c => c.id === txCat)) txCat = cats[0]?.id;
     $("#txCats").innerHTML = cats.map(c => `<button type="button" class="chip ${c.id === txCat ? "on" : ""}" data-cat="${esc(c.id)}">${c.emoji} ${esc(c.name)}</button>`).join("");
   }
@@ -702,7 +837,7 @@
     else state.tx.push({ id: uid(), ...data });
     save();
     $("#txDialog").close();
-    ui.month = monthOf(data.date) <= thisMonth() ? monthOf(data.date) : ui.month;
+    ui.month = monthOf(data.date);
     render();
     toast(editingTx ? "Movimiento actualizado" : "Movimiento guardado");
   };
@@ -721,6 +856,7 @@
     $("#recAmount").value = r ? r.amount : "";
     $("#recCat").value = r ? r.cat : (state.cats.find(c => /suscrip/i.test(c.name)) || state.cats[0]).id;
     $("#recDay").value = r ? r.day : new Date().getDate();
+    $("#recStart").value = r ? (r.start || thisMonth()) : (ui.month > thisMonth() ? ui.month : thisMonth());
     $("#recDelete").hidden = !r;
     $("#recDialog").showModal();
   }
@@ -732,11 +868,12 @@
       note: $("#recNote").value.trim(),
       amount: Math.round(parseFloat($("#recAmount").value) * 100) / 100,
       cat: $("#recCat").value,
-      day: Math.min(31, Math.max(1, parseInt($("#recDay").value, 10) || 1))
+      day: Math.min(31, Math.max(1, parseInt($("#recDay").value, 10) || 1)),
+      start: $("#recStart").value || thisMonth()
     };
     if (!(data.amount > 0)) { toast("Pon un importe mayor que 0"); return; }
     if (editingRec) Object.assign(editingRec, data);
-    else state.recurring.push({ id: uid(), start: thisMonth(), ...data });
+    else state.recurring.push({ id: uid(), ...data });
     save(); applyRecurring(); $("#recDialog").close(); render();
     toast("Gasto fijo guardado");
   };
@@ -790,29 +927,35 @@
   };
 
   // ---------- Categorías ----------
+  const listOf = el => el.closest("[data-kind]").dataset.kind === "ingreso" ? "incCats" : "cats";
   $("#addCat").onclick = () => { state.cats.push({ id: uid(), emoji: "🏷️", name: "Nueva categoría", budget: null }); save(); renderAjustes(); };
-  $("#catEdit").addEventListener("change", e => {
+  $("#addIncCat").onclick = () => { state.incCats.push({ id: uid(), emoji: "💰", name: "Nuevo ingreso" }); save(); renderAjustes(); };
+  for (const box of [$("#catEdit"), $("#incCatEdit")]) {
+  box.addEventListener("change", e => {
     const row = e.target.closest("[data-cid]"); if (!row) return;
-    const c = state.cats.find(x => x.id === row.dataset.cid);
+    const c = state[listOf(row)].find(x => x.id === row.dataset.cid);
     const f = e.target.dataset.f;
     if (f === "budget") c.budget = e.target.value === "" ? null : Math.max(0, parseFloat(e.target.value));
     else c[f] = e.target.value.trim() || c[f];
     save(); render();
   });
-  $("#catEdit").addEventListener("click", e => {
-    const id = e.target.closest("[data-delcat]")?.dataset.delcat; if (!id) return;
+  box.addEventListener("click", e => {
+    const btn = e.target.closest("[data-delcat]"); if (!btn) return;
+    const id = btn.dataset.delcat, key = listOf(btn), inc = key === "incCats";
     const used = state.tx.some(t => t.cat === id);
-    if (state.cats.length <= 1) { toast("Necesitas al menos una categoría"); return; }
-    if (!confirm(used ? "Esta categoría tiene movimientos. Se moverán a «Otros». ¿Seguir?" : "¿Borrar esta categoría?")) return;
-    state.cats = state.cats.filter(c => c.id !== id);
+    if (state[key].length <= 1) { toast("Necesitas al menos una categoría"); return; }
+    const otrosName = inc ? "Otros ingresos" : "Otros";
+    if (!confirm(used ? `Esta categoría tiene movimientos. Se moverán a «${otrosName}». ¿Seguir?` : "¿Borrar esta categoría?")) return;
+    state[key] = state[key].filter(c => c.id !== id);
     if (used) {
-      let otros = state.cats.find(c => /otros/i.test(c.name));
-      if (!otros) { otros = { id: uid(), emoji: "📦", name: "Otros", budget: null }; state.cats.push(otros); }
+      let otros = state[key].find(c => /otros/i.test(c.name));
+      if (!otros) { otros = inc ? { id: uid(), emoji: "💶", name: otrosName } : { id: uid(), emoji: "📦", name: otrosName, budget: null }; state[key].push(otros); }
       state.tx.forEach(t => { if (t.cat === id) t.cat = otros.id; });
       state.recurring.forEach(r => { if (r.cat === id) r.cat = otros.id; });
     }
     save(); document.activeElement?.blur(); render();
   });
+  }
 
   // ---------- Copias de seguridad ----------
   function download(name, content, type) {
@@ -829,7 +972,7 @@
       const s = JSON.parse(await file.text());
       if (!Array.isArray(s.tx) || !Array.isArray(s.cats)) throw new Error("formato");
       if (!confirm(`La copia tiene ${s.tx.length} movimientos. Sustituirá los datos actuales. ¿Seguir?`)) return;
-      state = { recurring: [], applied: {}, goals: [], ...s };
+      state = withDefaults(s);
       save(); render(); toast("Copia importada");
     } catch { toast("Ese archivo no es una copia válida"); }
     e.target.value = "";
@@ -853,11 +996,16 @@
     ui.view = view;
     $$("section.view").forEach(s => s.classList.toggle("active", s.id === "view-" + view));
     $$("nav.tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === view));
+    renderHeader();
     window.scrollTo(0, 0);
   }
   $$("nav.tabs button").forEach(b => b.onclick = () => go(b.dataset.view));
-  $("#prevMonth").onclick = () => { ui.month = addMonths(ui.month, -1); render(); };
-  $("#nextMonth").onclick = () => { if (ui.month < thisMonth()) { ui.month = addMonths(ui.month, 1); render(); } };
+  $("#prevMonth").onclick = () => { ui.month = addMonths(ui.month, yearMode() ? -12 : -1); render(); };
+  $("#nextMonth").onclick = () => {
+    if (yearMode()) { if (ui.month.slice(0, 4) < maxMonth().slice(0, 4)) { const m = addMonths(ui.month, 12); ui.month = m > maxMonth() ? maxMonth() : m; applyRecurring(); render(); } }
+    else if (ui.month < maxMonth()) { ui.month = addMonths(ui.month, 1); applyRecurring(); render(); }
+  };
+  $("#periodSeg").onclick = e => { const b = e.target.closest("button"); if (b) { ui.period = b.dataset.p; render(); } };
   $("#fab").onclick = () => openTx();
   $("#txList").onclick = e => { const el = e.target.closest(".tx"); if (el) openTx(state.tx.find(t => t.id === el.dataset.id)); };
   $("#catBars").onclick = e => { const el = e.target.closest(".catbar"); if (el) { ui.catFilter = el.dataset.cat; ui.search = ""; $("#search").value = ""; renderMovs(); go("movs"); } };
