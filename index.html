@@ -423,7 +423,16 @@
     <select id="recCat"></select>
     <label class="f" id="recDayLabel">Día del mes en que se cobra</label>
     <input type="number" id="recDay" min="1" max="31" value="1" required>
-    <label class="f">Empieza en</label>
+    <label class="f">¿Cada cuánto?</label>
+    <select id="recFreq">
+      <option value="1">Cada mes</option>
+      <option value="2">Cada 2 meses (bimestral)</option>
+      <option value="3">Cada 3 meses (trimestral)</option>
+      <option value="4">Cada 4 meses (cuatrimestral)</option>
+      <option value="6">Cada 6 meses (semestral)</option>
+      <option value="12">Una vez al año (anual)</option>
+    </select>
+    <label class="f" id="recStartLabel">Empieza en</label>
     <input type="month" id="recStart" required>
     <div class="actions">
       <button type="button" class="btn danger" id="recDelete" hidden>Borrar</button>
@@ -515,15 +524,26 @@
   }
 
   // ---------- Gastos fijos automáticos ----------
+  const FREQ_NAME = { 1: "Cada mes", 2: "Cada 2 meses", 3: "Cada 3 meses", 4: "Cada 4 meses", 6: "Cada 6 meses", 12: "Cada año" };
+  const perMonth = r => r.amount / (r.freq || 1);
+  function nextDue(r) {
+    const every = r.freq || 1;
+    let m = r.start || thisMonth();
+    while (m < thisMonth()) m = addMonths(m, every);
+    return m;
+  }
   // Mes actual: se apuntan al llegar su día. Meses futuros que abras: se apuntan ya, para que veas lo comprometido.
   function applyRecurring() {
     const now = ui.month > thisMonth() ? ui.month : thisMonth();
     let changed = false;
     for (const r of state.recurring) {
       let m = r.start || now;
+      const every = r.freq || 1;
       while (m <= now) {
         const key = `${r.id}|${m}`;
-        if (!state.applied[key]) {
+        const due = (monthsBetween(r.start || m, m) - 1) % every === 0;
+        // no rellenar meses anteriores a cuando se creó el fijo
+        if (due && !state.applied[key] && !(r.created && m < r.created)) {
           const day = Math.min(r.day || 1, daysIn(m));
           const date = `${m}-${pad(day)}`;
           if (date <= todayStr() || m > thisMonth()) {
@@ -533,7 +553,7 @@
             changed = true;
           }
         }
-        m = addMonths(m, 1);
+        m = addMonths(m, every);
       }
     }
     if (changed) save();
@@ -681,7 +701,7 @@
       if (active.length > 1) best.push(`<div class="insight">🧘 Mes con menos gasto: <b>${nm(lowExp.m)}</b> (${money(lowExp.exp)})</div>`);
       const top = Object.entries(cats).sort((a, b) => b[1] - a[1])[0];
       if (top && exp) { const c = catById(top[0]); best.push(`<div class="insight">${c.emoji} Donde más gastas: <b>${esc(c.name)}</b>, el ${Math.round(top[1] / exp * 100)} % del total</div>`); }
-      const fixed = state.recurring.filter(r => (r.type || "gasto") === "gasto").reduce((s, r) => s + r.amount, 0);
+      const fixed = state.recurring.filter(r => (r.type || "gasto") === "gasto").reduce((s, r) => s + perMonth(r), 0);
       if (fixed) best.push(`<div class="insight">📌 Tus gastos fijos suman <b>${money(fixed * 12)}</b> al año</div>`);
     }
     $("#yBest").innerHTML = best.join("") || `<div class="muted" style="font-size:14px">Aquí verás tus mejores y peores meses cuando tengas datos de ${y}.</div>`;
@@ -809,17 +829,22 @@
 
     const order = { ingreso: 0, ahorro: 1, gasto: 2 };
     const recs = [...state.recurring].sort((a, b) => order[a.type || "gasto"] - order[b.type || "gasto"] || a.day - b.day);
-    const fixSave = recs.filter(r => r.type === "ahorro").reduce((s, r) => s + r.amount, 0);
-    const fixInc = recs.filter(r => r.type === "ingreso").reduce((s, r) => s + r.amount, 0);
-    const fixExp = recs.filter(r => (r.type || "gasto") === "gasto").reduce((s, r) => s + r.amount, 0);
+    const fixSave = recs.filter(r => r.type === "ahorro").reduce((s, r) => s + perMonth(r), 0);
+    const fixInc = recs.filter(r => r.type === "ingreso").reduce((s, r) => s + perMonth(r), 0);
+    const fixExp = recs.filter(r => (r.type || "gasto") === "gasto").reduce((s, r) => s + perMonth(r), 0);
+    const anyNonMonthly = recs.some(r => (r.freq || 1) > 1);
     $("#recList").innerHTML = recs.length ? recs.map(r => {
       const isSave = r.type === "ahorro", inc = r.type === "ingreso";
       const c = isSave ? { emoji: "🐷", name: goalName(r.goalId) ? "Meta: " + goalName(r.goalId) : "Ahorro sin meta" } : catById(r.cat);
-      const from = r.start && r.start > thisMonth() ? ` · desde ${monthName(r.start, { month: "short", year: "numeric" })}` : "";
+      const every = r.freq || 1;
+      const mShort = m => monthName(m, { month: "short", year: "numeric" }).replace(".", "");
+      const when = every === 1
+        ? (r.start && r.start > thisMonth() ? ` · desde ${mShort(r.start)}` : "")
+        : ` · ${FREQ_NAME[every] || "Cada " + every + " meses"} · próximo: ${mShort(nextDue(r))} · ≈ ${eur0.format(perMonth(r))}/mes`;
       return `<div class="tx" data-rec="${r.id}"><div class="emoji">${c.emoji}</div>
-        <div class="info"><div class="t">${esc(r.note)}</div><div class="s">Día ${r.day} · ${esc(c.name)}${from}</div></div>
+        <div class="info"><div class="t">${esc(r.note)}</div><div class="s">Día ${r.day} · ${esc(c.name)}${when}</div></div>
         <div class="amount ${inc ? "pos" : isSave ? "sav" : ""}">${inc || isSave ? "+" : "−"}${money(r.amount)}</div></div>`;
-    }).join("") + `<div class="muted" style="font-size:13px;padding-top:8px">Al mes: ingresos fijos <b>${money(fixInc)}</b> · gastos fijos <b>${money(fixExp)}</b>${fixSave ? ` · ahorro fijo <b>${money(fixSave)}</b>` : ""}${fixInc ? ` · te quedan <b>${money(fixInc - fixExp - fixSave)}</b> para el resto` : ""}</div>`
+    }).join("") + `<div class="muted" style="font-size:13px;padding-top:8px">Al mes${anyNonMonthly ? " (repartiendo los no mensuales)" : ""}: ingresos fijos <b>${money(fixInc)}</b> · gastos fijos <b>${money(fixExp)}</b>${fixSave ? ` · ahorro fijo <b>${money(fixSave)}</b>` : ""}${fixInc ? ` · te quedan <b>${money(fixInc - fixExp - fixSave)}</b> para el resto` : ""}</div>`
       : `<div class="empty">Sin fijos todavía.</div>`;
   }
 
@@ -960,7 +985,7 @@
       $("#recCatLabel").textContent = "¿Para qué meta?";
       $("#recNote").placeholder = "Ej.: Ahorro mensual, colchón…";
       $("#recDayLabel").textContent = "Día del mes en que lo apartas";
-      $("#recTitle").textContent = "Ahorro fijo mensual";
+      $("#recTitle").textContent = "Ahorro fijo";
       return;
     }
     $("#recCatLabel").textContent = "Categoría";
@@ -972,7 +997,7 @@
       : (inc ? cats[0] : (cats.find(c => /suscrip/i.test(c.name)) || cats[0])).id;
     $("#recNote").placeholder = inc ? "Ej.: Nómina, pensión, alquiler que cobras…" : "Ej.: Alquiler, Netflix, gimnasio…";
     $("#recDayLabel").textContent = inc ? "Día del mes en que lo cobras" : "Día del mes en que se cobra";
-    $("#recTitle").textContent = inc ? "Ingreso fijo mensual" : "Gasto fijo mensual";
+    $("#recTitle").textContent = inc ? "Ingreso fijo" : "Gasto fijo";
   }
   $("#recType").onclick = e => { const b = e.target.closest("button"); if (b) { recType = b.dataset.type; paintRecType(); } };
   function openRec(r) {
@@ -984,9 +1009,15 @@
     $("#recAmount").value = r ? r.amount : "";
     $("#recDay").value = r ? r.day : new Date().getDate();
     $("#recStart").value = r ? (r.start || thisMonth()) : (ui.month > thisMonth() ? ui.month : thisMonth());
+    $("#recFreq").value = String(r ? (r.freq || 1) : 1);
+    paintFreq();
     $("#recDelete").hidden = !r;
     $("#recDialog").showModal();
   }
+  function paintFreq() {
+    $("#recStartLabel").textContent = $("#recFreq").value === "1" ? "Empieza en" : "Mes del próximo pago / cobro";
+  }
+  $("#recFreq").onchange = paintFreq;
   $("#addRec").onclick = () => openRec();
   $("#recCancel").onclick = () => $("#recDialog").close();
   $("#recForm").onsubmit = e => {
@@ -997,11 +1028,12 @@
       amount: Math.round(parseFloat($("#recAmount").value) * 100) / 100,
       ...(recType === "ahorro" ? { goalId: $("#recCat").value } : { cat: $("#recCat").value }),
       day: Math.min(31, Math.max(1, parseInt($("#recDay").value, 10) || 1)),
-      start: $("#recStart").value || thisMonth()
+      start: $("#recStart").value || thisMonth(),
+      freq: parseInt($("#recFreq").value, 10) || 1
     };
     if (!(data.amount > 0)) { toast("Pon un importe mayor que 0"); return; }
     if (editingRec) { delete editingRec.cat; delete editingRec.goalId; Object.assign(editingRec, data); }
-    else state.recurring.push({ id: uid(), ...data });
+    else state.recurring.push({ id: uid(), created: thisMonth(), ...data });
     save(); applyRecurring(); $("#recDialog").close(); render();
     toast(recType === "ingreso" ? "Ingreso fijo guardado" : recType === "ahorro" ? "🐷 Ahorro fijo guardado" : "Gasto fijo guardado");
   };
